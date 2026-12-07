@@ -1,8 +1,10 @@
 # OmagMES Confirmed Manufacturing Business Rules
 
 **Prepared:** 2026-11-04  
-**Status:** Consolidated requirements and evidence for plant-owner review. This is not executable schema or implementation approval.  
+**Status:** Current business-rule reference; the owner-confirmed master model and deployed implementation are summarized below. This document does not authorize unrelated schema changes.
 **Scope:** OmagMES manufacturing rules and logical model only. Historical Excel files remain unchanged.
+
+> **Current architecture and maintenance policy (2026-12-07):** Product, physical Mould, and Drawing are independent ID-based masters. Product/Mould compatibility is explicit and many-to-many. Standards are Mould-owned effective-dated revisions; Lot and ProductionEntry snapshots retain the applicable Mould and standard. Mould changes within a Lot are separate effective-dated use intervals. ProductCode, MouldCode, DrawingNo, names, classification, active flags, lifecycle dates and age counters are routine editable master fields; internal IDs remain immutable. Duplicate business codes are rejected clearly. Mould commissioning/retirement fields are nullable `date` columns with a retirement-not-before-commissioning check, deployed by authorized Migration 018; existing lifecycle values remain unknown until maintained by factory users. Incomplete/duplicate/out-of-date source rows and factory verification are factory data-governance responsibilities, not reasons to block general software maintenance. Standards completeness remains a separate production-eligibility condition. See [Development Progress](OmagMES_Development_Progress.md) and [Mould/Product/Drawing implementation status](OmagMES_Mould_Product_Drawing_Implementation_Status.md).
 
 ## 1. Evidence labels
 
@@ -35,13 +37,13 @@ The mandatory ID-first standard was verified at [skill/DATABASE_ID_FIRST_DESIGN_
 
 1. Product identifies the physical product shape; Color identifies an independent coating variation and is not embedded into Product identity by assumption.
 2. A change of Product or Color creates a new Production Lot. A Color change alone does not require a new Product or a new Product-assignment Run; the Lot remains linked to the same Product while its Color changes.
-3. Each physical Mould belongs to exactly one Product. Multiple Moulds may belong to the same Product. Do not create a many-to-many Mould/Product capability table.
-4. Color is not a Mould attribute, capability, or eligibility dimension. A Mould's Product must match the Product of the Lot on which it is used.
+3. **SUPERSEDED:** Each physical Mould belongs to exactly one Product; do not use that rule for new design. The current owner-confirmed model treats Mould as a physical entity and Product compatibility as an explicitly configured many-to-many capability. No compatibility is inferred from names, sizes, colors, descriptions or code patterns.
+4. Color is not a Mould attribute or capability dimension. Production eligibility must be based on an explicitly active Mould/Product capability, not a direct Mould.ProductID equality.
 5. A Mould change alone does not create a new Production Run or Lot; record it as a new Mould-use interval.
 
-### CONFIRMED — Product production standards
+### SUPERSEDED — Product production standards (historical rule text)
 
-1. Standard production settings belong to Product, not Mould. A Product may have several physical Moulds; each Mould has its own running number/MouldID and belongs to exactly one Product. Only one Mould is installed at a time; no many-to-many Product/Mould relationship is allowed.
+1. The former Product-owned standards rule is superseded. Current implementation stores standards on approved Mould revisions. Product/Mould compatibility remains an explicit many-to-many capability; only an explicitly configured active capability permits production eligibility.
 2. Each Product requires both a positive integer `StandardPiecesPerDrop` (Pieces/Drop) and a positive decimal `StandardCycleTimeSec` (seconds/press Drop). These are independent dimensions; do not infer one from the other or assume identical values across Products.
 3. MouldID identifies the physical tool and supports usage, reconditioning, and Current/Lifetime Age in Press Drops.
 4. One press stroke is one Drop. Drops are not Pieces.
@@ -56,11 +58,12 @@ The mandatory ID-first standard was verified at [skill/DATABASE_ID_FIRST_DESIGN_
 4. Wet Good Pieces are counted by IP Camera records where `line='wet'`; do not substitute Press Drops or HMI Wet Rejects for camera good pieces. HMI Wet Reject records classify reasons and may not account for all calculated losses.
 5. The legacy Excel OEE formula is historical evidence only. It does not override this confirmed Wet OEE model.
 
-### PROPOSED — standard history and production snapshots
+### CURRENT — Mould standard history and production snapshots
 
-1. Keep Product-owned standard revisions with explicit effective periods and approval/source audit. An approved revision contains both positive standard values; prevent overlapping approved periods for one Product.
-2. Freeze the selected standard revision and both numeric values on the relevant Production Run/Lot context. Later master changes must never recalculate completed historical OEE from a mutable current standard.
-3. The owner must decide how a standard effective-date change during an open Run/Lot is applied. Do not silently switch the snapshot or create a new Run/Lot solely for a standards change.
+1. Mould owns effective-dated approved revisions containing both positive standard values. A production timestamp must resolve to one applicable approved revision for that Mould.
+2. Freeze the selected Mould, revision ID and values on ProductionLot and ProductionEntry. Later master changes must not rewrite historical snapshots.
+3. Mould-use intervals identify the Mould applicable to each Lot time. A Mould change does not create a new Lot; production records resolve Mould-use interval and standard at their event timestamp.
+4. Official Lot SAVE remains blocked by `OFFICIAL_LOT_NUMBERING_READY=False`; migration/schema readiness alone does not authorize enabling it. This is a factory numbering/readiness gate—not an application-authentication or manual-approval mandate. The 06:00–08:00 shift assignment, ShiftCode compatibility, color authority, remaining numbering edge cases, and operational acceptance must be resolved first.
 
 ### CONFIRMED — Press counter and Mould age
 
@@ -179,7 +182,7 @@ Likewise, pausing Product A for repair and resuming it without switching Product
 8. Product Master authority; factory resolution of 25 BA/BC numeric conflict codes; explanation of the historical BA header conflict; authoritative numeric source, approvers, effective dates, precision, and correction/versioning policy for both Product standards. BA/BC units and per-Drop meanings are owner-confirmed.
 9. Run/Lot standard snapshot structure and the rule for an effective standard change during an open Run/Lot.
 10. Wet Run Log planned/operating-time definitions; same-window alignment of standard, Drops and IP Camera counts; mixed-Product aggregation, missing/zero-denominator eligibility, counter-boundary uncertainty and above-100% review policy. Actual-drop source and shared-accumulator relationship; coupled Press/Wet Line stoppage policy and explicit Dry Line/Depallet exclusion.
-11. Authoritative Mould register, one-Product assignment control, use/change event capture, Mould-drop workbook assignment/ACT meaning and unit, Mould-age cycle model, and recondition approval/reset workflow.
+11. Authoritative physical Mould register, explicit capability activation/revocation policy, Drawing cardinality/revision scope, use/change event capture, Mould-drop workbook ACT meaning and unit, Mould-age cycle model, and recondition approval/reset workflow.
 12. Downtime classification, planned/unplanned mapping, minor-stop threshold, and event overlap/attribution. Existing workbook formulas are not approved KPI rules.
 13. Quality sampling, specification revision, reject/disposition linkage, user identity/authentication source and retention requirements.
 14. Dispatch document/header grain, customer/order identifiers and quantity/reversal rules for the future module.

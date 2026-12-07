@@ -18,6 +18,7 @@ from .autocal import preview_autocal
 from .auto_lot_detection import detect_dropcnt_envelope, detect_dropcnt_reset_candidates
 from .configuration_repository import ConfigurationConflict, ConfigurationUnavailable, SQLServerConfigurationRepository
 from .models import AutoLotAssignmentSave, AutoLotReconcileRequest, AutoLotCandidateAction, AutoLotCandidateClassify, AutoLotDraftCreate, AutoLotDraftDismiss, AutoLotDraftReview, AutoLotPlanAssign, AutoLotWindowCreate, AutoLotWindowDismiss, AutoLotWindowEdit, AutoLotWindowMerge, AutoLotWindowRestore, AutoLotWindowSplit, DispatchSave, LifecycleSave, LotCreate, LotRename, MouldTransition, ProductionCorrection, ProductionDayCutoffSave, ProductionDelete, ProductionSave, ProductionShiftTypeSave, ShiftPeriodScheduleSave, ShiftScheduleSave, WetRejectSave, WetRunEventSave, WorkTimeShiftSettingsSave
+from .models import DrawingMasterSave, MouldCapabilitiesSave, MouldMasterSave, MouldStandardRevisionSave, ProductMasterSave
 from .live_autocal import calculate_camera_pieces, calculate_press_drops, calculate_wet_rejects
 from .production_day import PRODUCTION_TIMEZONE, ProductionDayConfigurationError, cutoff_version_for_date, minimum_safe_cutoff_effective_date, parse_cutoff_time, parse_production_date, production_day_window, resolve_cutoff_context, resolve_production_date
 from .shift_schedule import ScheduleValidationError, draft_requires_schedule_review, resolve_schedule_context, shift_for_timestamp, validate_draft_interval
@@ -27,6 +28,7 @@ from .production_repository import SQLServerProductionRepository
 from .lot_numbering import SCG_LINE_CODE, LotNumberingError
 from .store import store
 from .autolot_repository import SQLServerAutoLotRepository
+from .master_data_repository import SQLServerMasterDataRepository
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env", override=False)
@@ -44,6 +46,7 @@ source_repository = SQLServerReadOnlyRepository()
 production_repository = SQLServerProductionRepository(source_repository.settings)
 configuration_repository = SQLServerConfigurationRepository()
 auto_lot_repository = SQLServerAutoLotRepository(production_repository)
+master_data_repository = SQLServerMasterDataRepository(production_repository)
 
 
 @app.get("/api/health")
@@ -588,6 +591,101 @@ def get_active_product_moulds(product_id: int) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="ProductID must be positive.")
     moulds = source_call(lambda: auto_lot_repository.active_moulds_for_product(product_id))
     return {"product_id": product_id, "moulds": moulds}
+
+
+@app.get("/api/settings/moulds")
+def get_setting_moulds() -> dict[str, Any]:
+    return {"moulds": source_call(master_data_repository.list_moulds)}
+
+
+@app.get("/api/settings/products")
+def get_setting_products() -> dict[str, Any]:
+    return {"products": source_call(master_data_repository.list_products)}
+
+
+@app.post("/api/settings/products", status_code=201)
+def create_setting_product(payload: ProductMasterSave) -> dict[str, Any]:
+    return source_call(lambda: master_data_repository.save_product(None, payload.model_dump()))
+
+
+@app.put("/api/settings/products/{product_id}")
+def update_setting_product(product_id: int, payload: ProductMasterSave) -> dict[str, Any]:
+    if product_id <= 0:
+        raise HTTPException(status_code=422, detail="Product ID must be positive.")
+    return source_call(lambda: master_data_repository.save_product(product_id, payload.model_dump()))
+
+
+@app.post("/api/settings/moulds", status_code=201)
+def create_setting_mould(payload: MouldMasterSave) -> dict[str, Any]:
+    return source_call(lambda: master_data_repository.save_mould(None, payload.model_dump()))
+
+
+@app.put("/api/settings/moulds/{mould_id}")
+def update_setting_mould(mould_id: int, payload: MouldMasterSave) -> dict[str, Any]:
+    if mould_id <= 0:
+        raise HTTPException(status_code=422, detail="Mould ID must be positive.")
+    return source_call(lambda: master_data_repository.save_mould(mould_id, payload.model_dump()))
+
+
+@app.put("/api/settings/moulds/{mould_id}/capabilities")
+def save_setting_mould_capabilities(mould_id: int, payload: MouldCapabilitiesSave) -> dict[str, Any]:
+    if mould_id <= 0:
+        raise HTTPException(status_code=422, detail="Mould ID must be positive.")
+    return source_call(lambda: master_data_repository.save_capabilities(mould_id, payload.product_ids))
+
+
+@app.get("/api/settings/moulds/{mould_id}/history")
+def get_setting_mould_history(mould_id: int) -> dict[str, Any]:
+    if mould_id <= 0:
+        raise HTTPException(status_code=422, detail="Mould ID must be positive.")
+    return {"history": source_call(lambda: master_data_repository.mould_history(mould_id))}
+
+
+@app.get("/api/settings/moulds/{mould_id}/standards")
+def get_setting_mould_standards(mould_id: int) -> dict[str, Any]:
+    if mould_id <= 0:
+        raise HTTPException(status_code=422, detail="Mould ID must be positive.")
+    return {"standards": source_call(lambda: master_data_repository.list_mould_standards(mould_id))}
+
+
+@app.post("/api/settings/moulds/{mould_id}/standards", status_code=201)
+def create_setting_mould_standard(mould_id: int, payload: MouldStandardRevisionSave) -> dict[str, Any]:
+    if mould_id <= 0:
+        raise HTTPException(status_code=422, detail="Mould ID must be positive.")
+    return source_call(lambda: master_data_repository.create_mould_standard(mould_id, payload.model_dump()))
+
+
+@app.put("/api/settings/moulds/{mould_id}/standards/{revision_id}")
+def update_setting_mould_standard(mould_id: int, revision_id: int, payload: MouldStandardRevisionSave) -> dict[str, Any]:
+    if mould_id <= 0 or revision_id <= 0:
+        raise HTTPException(status_code=422, detail="Mould and standard revision IDs must be positive.")
+    return source_call(lambda: master_data_repository.update_pending_mould_standard(
+        mould_id, revision_id, payload.model_dump()
+    ))
+
+
+@app.post("/api/settings/moulds/{mould_id}/standards/{revision_id}/approve")
+def approve_setting_mould_standard(mould_id: int, revision_id: int, payload: dict[str, str]) -> dict[str, Any]:
+    if mould_id <= 0 or revision_id <= 0:
+        raise HTTPException(status_code=422, detail="Mould and standard revision IDs must be positive.")
+    return source_call(lambda: master_data_repository.approve_mould_standard(mould_id, revision_id, payload.get("approved_by", "")))
+
+
+@app.get("/api/settings/drawings")
+def get_setting_drawings() -> dict[str, Any]:
+    return {"drawings": source_call(master_data_repository.list_drawings)}
+
+
+@app.post("/api/settings/drawings", status_code=201)
+def create_setting_drawing(payload: DrawingMasterSave) -> dict[str, Any]:
+    return source_call(lambda: master_data_repository.save_drawing(None, payload.model_dump()))
+
+
+@app.put("/api/settings/drawings/{drawing_id}")
+def update_setting_drawing(drawing_id: int, payload: DrawingMasterSave) -> dict[str, Any]:
+    if drawing_id <= 0:
+        raise HTTPException(status_code=422, detail="Drawing ID must be positive.")
+    return source_call(lambda: master_data_repository.save_drawing(drawing_id, payload.model_dump()))
 
 
 @app.get("/api/production/overview")

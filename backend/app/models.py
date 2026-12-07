@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -230,6 +231,54 @@ class DispatchSave(BaseModel):
 class MouldTransition(BaseModel):
     action: Literal["SEND_TO_RECONDITION", "APPROVE_RETURN"]
     reason: str
+
+
+class MouldMasterSave(BaseModel):
+    code: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=200)
+    drawing_id: int | None = Field(default=None, gt=0)
+    status: Literal["UNCONFIRMED", "ACTIVE", "RECONDITION", "RETIRED"] = "UNCONFIRMED"
+    is_active: bool = False
+    current_age_drops: int | None = Field(default=None, ge=0)
+    lifetime_age_drops: int | None = Field(default=None, ge=0)
+    commissioning_date: str | None = None
+    retirement_date: str | None = None
+
+
+class ProductMasterSave(BaseModel):
+    code: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=400)
+    name_thai: str | None = Field(default=None, max_length=400)
+    family: str | None = Field(default=None, max_length=200)
+    active: bool = False
+
+
+class MouldStandardRevisionSave(BaseModel):
+    standard_pieces_per_drop: int | None = Field(default=None, gt=0)
+    weight_per_piece: Decimal | None = Field(default=None, gt=0)
+    pieces_per_sqm: Decimal | None = Field(default=None, gt=0)
+    sand_formula_code: str | None = Field(default=None, max_length=100)
+    standard_cycle_time_sec: Decimal | None = Field(default=None, gt=0)
+    effective_from: datetime | None = None
+    effective_to: datetime | None = None
+    change_reason: str | None = Field(default=None, max_length=500)
+    approved_by: str | None = Field(default=None, max_length=200)
+    source_document: str | None = Field(default=None, max_length=255)
+    source_row: int | None = Field(default=None, gt=0)
+
+
+class MouldCapabilitiesSave(BaseModel):
+    product_ids: list[int] = Field(default_factory=list, max_length=2000)
+
+
+class DrawingMasterSave(BaseModel):
+    drawing_no: str = Field(min_length=1, max_length=50)
+    description: str | None = Field(default=None, max_length=500)
+    revision: str | None = Field(default=None, max_length=50)
+    drawing_date: str | None = None
+    product_type: str | None = Field(default=None, max_length=50)
+    is_active: bool = True
+    description_needs_review: bool = False
 
 
 class AutoLotWindowCreate(BaseModel):

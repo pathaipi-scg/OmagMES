@@ -1,118 +1,156 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import DailyShiftSettings from './DailyShiftSettings';
 import type { WorkTimeShiftSetting, WorkTimeShiftStatus } from './DailyShiftSettings';
 
-type Product = {
-  id: number;
-  code: string;
-  name: string;
-  name_thai?: string | null;
-  family: string;
-  standard_pieces_per_drop: number | null;
-  standard_cycle_time_sec: number | null;
-};
-type Mould = {
-  id: number;
-  code: string;
-  name?: string;
-  product_id: number;
-  status: string;
-  current_age_drops: number;
-  lifetime_age_drops: number;
-  recondition_cycle: number;
-};
+type Product = { id: number; code: string; name: string; name_thai?: string | null; family: string; active?: boolean; source_workbook?: string | null; source_sheet?: string | null; source_row?: number | null; source_needs_review?: boolean; compatible_moulds?: string[] };
+type Capability = { id: number; code: string; name: string; family: string; product_active: boolean; capability_active: boolean };
+type Mould = { id: number; code: string; name: string; drawing_id: number | null; drawing_no: string | null; status: 'UNCONFIRMED' | 'ACTIVE' | 'RECONDITION' | 'RETIRED'; is_active: boolean; current_age_drops: number | null; lifetime_age_drops: number | null; commissioning_date?: string | null; retirement_date?: string | null; standard_pieces_per_drop?: number | null; weight_per_piece?: number | null; pieces_per_sqm?: number | null; weight_per_sqm?: number | null; latest_standard_revision_no?: number | null; latest_standard_status?: 'PENDING' | 'APPROVED' | 'RETIRED' | null; latest_standard_pieces_per_drop?: number | null; latest_weight_per_piece?: number | null; latest_pieces_per_sqm?: number | null; latest_weight_per_sqm?: number | null; capabilities: Capability[]; source_workbook: string | null; source_sheet: string | null; source_row: number | null; source_commissioning_date_raw: string | null; source_retirement_evidence_raw: string | null };
+type StandardRevision = { id: number; revision_no: number; standard_pieces_per_drop: number | null; weight_per_piece: number | null; pieces_per_sqm: number | null; weight_per_sqm: number | null; sand_formula_code: string | null; standard_cycle_time_sec: number | null; effective_from: string | null; effective_to: string | null; status: 'PENDING' | 'APPROVED' | 'RETIRED'; approved_by: string | null; approved_at: string | null; change_reason: string; source_document: string | null; source_row: number | null };
+type Drawing = { id: number; drawing_no: string; description: string | null; revision: string | null; drawing_date: string | null; product_type: string | null; is_active: boolean; source_document: string | null; source_page: number | null; source_row: number | null; description_needs_review: boolean; linked_mould_count: number };
+type History = { id: number; action: string; changed_by: string; changed_at: string | null; reason: string | null };
 type Reason = { code: string; label: string };
-type Tab = 'PRODUCT MASTER' | 'MOULD' | 'SHIFT';
+type Tab = 'PRODUCT MASTER' | 'MOULD' | 'DRAWING MASTER' | 'SHIFT';
 
-export default function SettingPage({
-  products,
-  moulds,
-  rejectReasons,
-  productionDate,
-  liveData,
-  activeTab,
-  shiftRows,
-  originalShiftRows,
-  shiftStatus,
-  shiftLatestUpdate,
-  shiftLoading,
-  shiftSaving,
-  shiftMessage,
-  shiftError,
-  onShiftChange,
-  onSaveShiftSettings,
-}: {
-  products: Product[];
-  moulds: Mould[];
-  rejectReasons: Reason[];
-  productionDate: string;
-  liveData: boolean;
-  activeTab: Tab;
-  shiftRows: WorkTimeShiftSetting[];
-  originalShiftRows: WorkTimeShiftSetting[];
-  shiftStatus: WorkTimeShiftStatus;
-  shiftLatestUpdate: string | null;
-  shiftLoading: boolean;
-  shiftSaving: boolean;
-  shiftMessage: string;
-  shiftError: string;
-  onShiftChange: (workType: string, shiftNo: string, field: 'start_time' | 'stop_time', value: string) => void;
-  onSaveShiftSettings: () => void;
+async function api<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  if (!response.ok) { const result = await response.json().catch(() => null) as { detail?: string } | null; throw new Error(result?.detail ?? `Request failed (${response.status})`); }
+  return response.json() as Promise<T>;
+}
+const emptyMould = { code: '', name: '', drawing_id: '', status: 'UNCONFIRMED' as Mould['status'], is_active: false, current_age_drops: '', lifetime_age_drops: '', commissioning_date: '', retirement_date: '' };
+const emptyDrawing = { drawing_no: '', description: '', revision: '', drawing_date: '', product_type: '', is_active: true, description_needs_review: false };
+
+export default function SettingPage({ products, rejectReasons, productionDate, liveData, activeTab, shiftRows, originalShiftRows, shiftStatus, shiftLatestUpdate, shiftLoading, shiftSaving, shiftMessage, shiftError, onShiftChange, onSaveShiftSettings }: {
+  products: Product[]; moulds: unknown[]; rejectReasons: Reason[]; productionDate: string; liveData: boolean; activeTab: Tab;
+  shiftRows: WorkTimeShiftSetting[]; originalShiftRows: WorkTimeShiftSetting[]; shiftStatus: WorkTimeShiftStatus; shiftLatestUpdate: string | null;
+  shiftLoading: boolean; shiftSaving: boolean; shiftMessage: string; shiftError: string;
+  onShiftChange: (workType: string, shiftNo: string, field: 'start_time' | 'stop_time', value: string) => void; onSaveShiftSettings: () => void;
 }) {
-  if (activeTab === 'SHIFT') return <section className="setting-page" aria-label="Setting">
-    <DailyShiftSettings
-      rows={shiftRows}
-      originalRows={originalShiftRows}
-      status={shiftStatus}
-      latestUpdateTime={shiftLatestUpdate}
-      loading={shiftLoading}
-      saving={shiftSaving}
-      message={shiftMessage}
-      error={shiftError}
-      onChange={onShiftChange}
-      onSave={onSaveShiftSettings}
-    />
-  </section>;
-
+  if (activeTab === 'SHIFT') return <section className="setting-page" aria-label="Setting"><DailyShiftSettings rows={shiftRows} originalRows={originalShiftRows} status={shiftStatus} latestUpdateTime={shiftLatestUpdate} loading={shiftLoading} saving={shiftSaving} message={shiftMessage} error={shiftError} onChange={onShiftChange} onSave={onSaveShiftSettings} /></section>;
   return <section className="setting-page" aria-label="Setting">
-    <header className="page-intro">
-      <div><span className="eyebrow">OMAGMES · CONFIGURATION</span><h2>SETTING</h2><p className="subtle">Product and Mould reference data.</p></div>
-      <span className="tag blue">PRODUCTION DATE · {productionDate || '—'}</span>
-    </header>
+    <header className="page-intro"><div><span className="eyebrow">OMAGMES · CONFIGURATION</span><h2>SETTING</h2><p className="subtle">Independent Mould and Drawing masters with explicit Product capabilities.</p></div><span className="tag blue">PRODUCTION DATE · {productionDate || '—'}</span></header>
     <div id="setting-tab-panel" role="tabpanel" aria-labelledby={`setting-tab-${activeTab.toLowerCase().replace(/ /g, '-')}`}>
-      {activeTab === 'PRODUCT MASTER' && <ProductMaster products={liveData ? products : []} rejectReasons={liveData ? rejectReasons : []} liveData={liveData} />}
-      {activeTab === 'MOULD' && <MouldMaster products={liveData ? products : []} moulds={liveData ? moulds : []} liveData={liveData} />}
+      {activeTab === 'PRODUCT MASTER' && <ProductMaster rejectReasons={liveData ? rejectReasons : []} liveData={liveData} />}
+      {activeTab === 'MOULD' && <MouldMaster products={liveData ? products : []} liveData={liveData} />}
+      {activeTab === 'DRAWING MASTER' && <DrawingMaster liveData={liveData} />}
     </div>
   </section>;
 }
 
-function ProductMaster({ products, rejectReasons, liveData }: { products: Product[]; rejectReasons: Reason[]; liveData: boolean }) {
+function ProductMaster({ rejectReasons, liveData }: { rejectReasons: Reason[]; liveData: boolean }) {
+  const [products, setProducts] = useState<Product[]>([]); const [moulds, setMoulds] = useState<Mould[]>([]); const [search, setSearch] = useState(''); const [savingId, setSavingId] = useState<number | null>(null); const [error, setError] = useState(''); const [message, setMessage] = useState(''); const [editing, setEditing] = useState<number | null>(null); const [form, setForm] = useState({ code: '', name: '', name_thai: '', family: '', active: false });
+  async function reload() { try { const [p, m] = await Promise.all([api<{ products: Product[] }>('/api/settings/products'), api<{ moulds: Mould[] }>('/api/settings/moulds')]); setProducts(p.products); setMoulds(m.moulds); setError(''); } catch (e) { setError(e instanceof Error ? e.message : 'Products could not be loaded.'); } }
+  useEffect(() => { if (liveData) void reload(); else setProducts([]); }, [liveData]);
+  const visible = products.filter((p) => `${p.code} ${p.name} ${p.name_thai ?? ''} ${p.family}`.toLowerCase().includes(search.toLowerCase()));
+  function editProduct(product?: Product) { setEditing(product?.id ?? null); setForm(product ? { code: product.code, name: product.name, name_thai: product.name_thai || '', family: product.family || '', active: Boolean(product.active) } : { code: '', name: '', name_thai: '', family: '', active: false }); setError(''); setMessage(''); }
+  async function saveProduct(event: FormEvent<HTMLFormElement>) { event.preventDefault(); setSavingId(editing ?? -1); setError(''); setMessage(''); try { const saved = await api<Product>(editing ? `/api/settings/products/${editing}` : '/api/settings/products', editing ? 'PUT' : 'POST', { ...form, name_thai: form.name_thai || null, family: form.family || null }); await reload(); setMessage(`Product ${saved.code} saved. Product ID ${saved.id} is preserved.`); editProduct(saved); } catch (e) { setError(e instanceof Error ? e.message : 'Product was not saved.'); } finally { setSavingId(null); } }
   return <>
-    <section className="card top-gap" aria-label="Product Master">
-      <div className="card-head"><div><span className="eyebrow">PRODUCT MASTER</span><h3>Production products</h3></div><span className={`tag ${liveData ? 'blue' : 'amber'}`}>{liveData ? 'LIVE SQL · READ ONLY' : 'LIVE DATA UNAVAILABLE'}</span></div>
-      <p className="subtle">Rows use the existing OmagMES Product IDs. No create/edit API or approved Product Standard write workflow is available, so this page does not offer unsupported writes.</p>
-      <div className="table-wrap"><table><thead><tr><th>PRODUCT ID</th><th>PRODUCT CODE</th><th>PRODUCT NAME · EN</th><th>PRODUCT NAME · TH</th><th>FAMILY</th><th>PIECES / DROP</th><th>SECONDS / DROP</th></tr></thead><tbody>
-        {products.map((product) => <tr key={product.id}><td className="id-cell">#{product.id}</td><td><strong>{product.code}</strong></td><td>{product.name}</td><td>{product.name_thai || '—'}</td><td>{product.family || '—'}</td><td>{product.standard_pieces_per_drop ?? 'Not approved'}</td><td>{product.standard_cycle_time_sec ?? 'Not approved'}</td></tr>)}
-        {!products.length && <tr><td colSpan={7}>{liveData ? 'No live Product rows are available.' : 'Live Product rows are unavailable; mock fallback rows are intentionally hidden.'}</td></tr>}
-      </tbody></table></div>
-      <p className="field-hint">Product Standard values are shown only when an approved effective revision exists.</p>
+    <section className="card top-gap" aria-label="Product Master"><div className="card-head"><div><span className="eyebrow">PRODUCT MASTER</span><h3>Product identity and activation</h3></div><span className={`tag ${liveData ? 'blue' : 'amber'}`}>{liveData ? 'LIVE SQL' : 'LIVE DATA UNAVAILABLE'}</span></div>
+      <p className="subtle">ProductID remains immutable; authorized maintenance may correct ProductCode, names, classification, and active state. Source-data reconciliation is a factory responsibility and does not block ordinary software maintenance. Production standards belong to physical Moulds; compatibility is configured separately.</p>
+      {!liveData && <p className="om-assignment-warning" role="alert">Live Product data is unavailable; mock rows are hidden and edits are disabled.</p>}{error && <p className="om-assignment-warning" role="alert">{error}</p>}{message && <p className="om-assignment-success" role="status">{message}</p>}
+      <button className="button secondary" type="button" disabled={!liveData} onClick={() => editProduct()}>REGISTER PRODUCT</button>
+      <label className="field"><span>Search Product code / English / Thai name</span><input value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+      <div className="table-wrap"><table><thead><tr><th>ID / CODE</th><th>NAME · EN</th><th>NAME · TH</th><th>FAMILY</th><th>ACTIVE</th><th>COMPATIBLE MOULDS</th></tr></thead><tbody>
+        {visible.map((p) => <tr key={p.id}><td className="id-cell">#{p.id}<button className="button-link" type="button" onClick={() => editProduct(p)}><strong>{p.code}</strong></button></td><td>{p.name}</td><td>{p.name_thai || '—'}</td><td>{p.family || '—'}</td><td><span className={`tag ${p.active ? 'green' : 'muted'}`}>{p.active ? 'ACTIVE' : 'INACTIVE'}</span></td><td>{moulds.filter((m) => m.capabilities.some((c) => c.id === p.id && c.capability_active)).map((m) => m.code).join(', ') || '—'}</td></tr>)}
+        {!visible.length && <tr><td colSpan={6}>{liveData ? 'No Products match this filter.' : 'Live Product rows unavailable.'}</td></tr>}
+      </tbody></table></div><p className="field-hint">Product standard values are not stored on Product. Mould-owned approved revisions are configured in Settings → Mould.</p>
+      <section className="card top-gap" aria-label="Product editor"><div className="card-head"><div><span className="eyebrow">{editing ? `PRODUCT #${editing}` : 'NEW MASTER RECORD'}</span><h3>{editing ? 'Edit Product' : 'Register Product'}</h3></div></div><form className="grid two-col" onSubmit={(event) => void saveProduct(event)}><label className="field"><span>Product code</span><input required maxLength={100} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} /></label><label className="field"><span>Classification / family</span><input maxLength={200} value={form.family} onChange={(e) => setForm({ ...form, family: e.target.value })} /></label><label className="field"><span>English name</span><input required maxLength={400} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label><label className="field"><span>Thai name</span><input maxLength={400} value={form.name_thai} onChange={(e) => setForm({ ...form, name_thai: e.target.value })} /></label><label className="capability-option"><input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} />Active Product</label><div><button className="button primary" type="submit" disabled={!liveData || savingId !== null}>{savingId !== null ? 'SAVING…' : 'SAVE PRODUCT'}</button><button className="button secondary" type="button" onClick={() => editProduct()}>CANCEL</button></div></form></section>
     </section>
-    <section className="card top-gap" aria-label="Wet reject reference data">
-      <div className="card-head"><div><span className="eyebrow">REFERENCE DATA</span><h3>Wet Reject reasons</h3></div><span className="tag muted">READ ONLY</span></div>
-      <div className="table-wrap"><table><thead><tr><th>REASON ID</th><th>COUNTER CODE</th><th>DESCRIPTION</th><th>STATUS</th></tr></thead><tbody>
-        {rejectReasons.map((reason) => <tr key={reason.code}><td>—</td><td className="id-cell">{reason.code}</td><td>{reason.label}</td><td><span className="tag amber">MAPPING NOT APPROVED</span></td></tr>)}
-        {!rejectReasons.length && <tr><td colSpan={4}>{liveData ? 'No active reasons are available.' : 'Live reference rows are unavailable.'}</td></tr>}
-      </tbody></table></div>
+    <section className="card top-gap" aria-label="Wet reject reference data"><div className="card-head"><div><span className="eyebrow">REFERENCE DATA</span><h3>Wet Reject reasons</h3></div><span className="tag muted">READ ONLY</span></div>
+      <div className="table-wrap"><table><thead><tr><th>REASON ID</th><th>COUNTER CODE</th><th>DESCRIPTION</th><th>STATUS</th></tr></thead><tbody>{rejectReasons.map((r) => <tr key={r.code}><td>—</td><td className="id-cell">{r.code}</td><td>{r.label}</td><td><span className="tag amber">MAPPING NOT APPROVED</span></td></tr>)}{!rejectReasons.length && <tr><td colSpan={4}>No active reasons are available.</td></tr>}</tbody></table></div>
     </section>
   </>;
 }
 
-function MouldMaster({ products, moulds, liveData }: { products: Product[]; moulds: Mould[]; liveData: boolean }) {
+function MouldMaster({ products, liveData }: { products: Product[]; liveData: boolean }) {
+  const [moulds, setMoulds] = useState<Mould[]>([]); const [drawings, setDrawings] = useState<Drawing[]>([]); const [standards, setStandards] = useState<StandardRevision[]>([]);
+  const [standardForm, setStandardForm] = useState({ revisionId: null as number | null, pieces: '', weightPerPiece: '', piecesPerSqm: '', sandFormula: '', cycle: '', effectiveFrom: '', effectiveTo: '' });
+  const [search, setSearch] = useState(''); const [statusFilter, setStatusFilter] = useState('ALL'); const [productSearch, setProductSearch] = useState('');
+  const [selectedId, setSelectedId] = useState<number | null>(null); const [selectedProducts, setSelectedProducts] = useState<number[]>([]); const [history, setHistory] = useState<History[]>([]);
+  const [editing, setEditing] = useState<number | null>(null); const [form, setForm] = useState(emptyMould); const [error, setError] = useState(''); const [message, setMessage] = useState(''); const [saving, setSaving] = useState(false);
+  async function reload() {
+    try { const [mr, dr] = await Promise.all([api<{ moulds: Mould[] }>('/api/settings/moulds'), api<{ drawings: Drawing[] }>('/api/settings/drawings')]); setMoulds(mr.moulds); setDrawings(dr.drawings); setError(''); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Mould settings could not be loaded.'); }
+  }
+  useEffect(() => { if (liveData) void reload(); }, [liveData]);
+  useEffect(() => { if (!liveData || !selectedId) { setStandards([]); return; } void api<{ standards: StandardRevision[] }>(`/api/settings/moulds/${selectedId}/standards`).then((result) => setStandards(result.standards)).catch((e) => setError(e instanceof Error ? e.message : 'Mould standards could not be loaded.')); }, [liveData, selectedId]);
+  useEffect(() => {
+    const pending = standards.find((item) => item.status === 'PENDING');
+    const current = pending ?? standards.find((item) => item.status === 'APPROVED');
+    const localDateTime = (value: string | null) => value ? new Date(new Date(value).getTime() - new Date(value).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+    setStandardForm({ revisionId: pending?.id ?? null, pieces: current?.standard_pieces_per_drop == null ? '' : String(current.standard_pieces_per_drop), weightPerPiece: current?.weight_per_piece == null ? '' : String(current.weight_per_piece), piecesPerSqm: current?.pieces_per_sqm == null ? '' : String(current.pieces_per_sqm), sandFormula: current?.sand_formula_code ?? '', cycle: current?.standard_cycle_time_sec == null ? '' : String(current.standard_cycle_time_sec), effectiveFrom: pending ? localDateTime(pending.effective_from) : '', effectiveTo: pending ? localDateTime(pending.effective_to) : '' });
+  }, [selectedId, standards]);
+  const visible = useMemo(() => moulds.filter((m) => `${m.code} ${m.name} ${m.drawing_no ?? ''} ${m.capabilities.map((c) => `${c.code} ${c.name}`).join(' ')}`.toLowerCase().includes(search.toLowerCase()) && (statusFilter === 'ALL' || (statusFilter === 'INACTIVE' ? !m.is_active : m.status === statusFilter))), [moulds, search, statusFilter]);
+  const visibleProducts = products.filter((p) => `${p.code} ${p.name} ${p.name_thai ?? ''} ${p.family}`.toLowerCase().includes(productSearch.toLowerCase()));
+  async function selectMould(m: Mould) {
+    setSelectedId(m.id); setEditing(m.id); setSelectedProducts(m.capabilities.filter((c) => c.capability_active).map((c) => c.id));
+    setForm({ code: m.code, name: m.name, drawing_id: m.drawing_id ? String(m.drawing_id) : '', status: m.status, is_active: m.is_active, current_age_drops: m.current_age_drops == null ? '' : String(m.current_age_drops), lifetime_age_drops: m.lifetime_age_drops == null ? '' : String(m.lifetime_age_drops), commissioning_date: m.commissioning_date || '', retirement_date: m.retirement_date || '' });
+    try { setHistory((await api<{ history: History[] }>(`/api/settings/moulds/${m.id}/history`)).history); } catch { setHistory([]); }
+  }
+  function newMould() { setSelectedId(null); setSelectedProducts([]); setHistory([]); setEditing(null); setForm(emptyMould); setMessage(''); setError(''); }
+  async function saveMould(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setSaving(true); setError(''); setMessage('');
+    const payload = { ...form, drawing_id: form.drawing_id ? Number(form.drawing_id) : null, current_age_drops: form.current_age_drops.trim() ? Number(form.current_age_drops) : null, lifetime_age_drops: form.lifetime_age_drops.trim() ? Number(form.lifetime_age_drops) : null, commissioning_date: form.commissioning_date || null, retirement_date: form.retirement_date || null };
+    try { const result = await api<Mould>(editing ? `/api/settings/moulds/${editing}` : '/api/settings/moulds', editing ? 'PUT' : 'POST', payload); await reload(); setSelectedId(result.id); setEditing(result.id); setMessage('Mould saved. Configure Product compatibility explicitly below.'); setHistory((await api<{ history: History[] }>(`/api/settings/moulds/${result.id}/history`)).history); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Mould was not saved.'); } finally { setSaving(false); }
+  }
+  function toggleProduct(id: number) { setSelectedProducts((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]); }
+  async function saveCapabilities() {
+    if (!selectedId) return; setSaving(true); setError(''); setMessage('');
+    try { await api(`/api/settings/moulds/${selectedId}/capabilities`, 'PUT', { product_ids: selectedProducts }); await reload(); setMessage('Product capabilities saved.'); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Capabilities were not saved.'); } finally { setSaving(false); }
+  }
   return <section className="card top-gap" aria-label="Mould master">
-    <div className="card-head"><div><span className="eyebrow">MOULD</span><h3>Product-specific Mould register</h3></div><span className={`tag ${liveData ? 'blue' : 'amber'}`}>{liveData ? 'LIVE SQL · READ ONLY' : 'LIVE DATA UNAVAILABLE'}</span></div>
-    <p className="subtle">Mould-to-Product assignment and counters are read from the existing omagmes.Mould master. Recondition transitions are disabled because no approved persistence API is available.</p>
-    <div className="table-wrap"><table><thead><tr><th>MOULD ID</th><th>MOULD CODE</th><th>MOULD NAME</th><th>PRODUCT ID</th><th>PRODUCT</th><th>STATUS</th><th>CURRENT AGE · DROPS</th><th>LIFETIME · DROPS</th></tr></thead><tbody>
-      {moulds.map((mould) => { const product = products.find((item) => item.id === mould.product_id); return <tr key={mould.id}><td className="id-cell">#{mould.id}</td><td><strong>{mould.code}</strong></td><td>{mould.name || '—'}</td><td>#{mould.product_id}</td><td>{product?.code ?? 'Unknown'}{product ? ` · ${product.name}` : ''}</td><td><span className={`tag ${mould.status === 'ACTIVE' ? 'green' : 'amber'}`}>{mould.status}</span></td><td>{mould.current_age_drops.toLocaleString()}</td><td>{mould.lifetime_age_drops.toLocaleString()}</td></tr>; })}
-      {!moulds.length && <tr><td colSpan={8}>{liveData ? 'No active Mould rows are available.' : 'Live Mould rows are unavailable; mock fallback rows are intentionally hidden.'}</td></tr>}
-    </tbody></table></div>
+    <div className="card-head"><div><span className="eyebrow">MOULD MASTER · INDEPENDENT REGISTER</span><h3>Physical Moulds and Product capabilities</h3></div><span className={`tag ${liveData ? 'blue' : 'amber'}`}>{liveData ? 'LIVE SQL' : 'LIVE DATA UNAVAILABLE'}</span></div>
+    <p className="subtle">Moulds are registered independently. Product compatibility is explicit and many-to-many; no association is inferred from code, name, size, weight, or color. Routine maintenance requires no operator authentication or reason.</p>
+    {!liveData && <p className="om-assignment-warning" role="alert">Live SQL unavailable. Mock Moulds are hidden and edits are disabled.</p>}{error && <p className="om-assignment-warning" role="alert">{error}</p>}{message && <p className="om-assignment-success" role="status">{message}</p>}
+    <div className="grid two-col top-gap"><div>
+      <div className="grid two-col"><label className="field"><span>Search Mould / Drawing / Product</span><input value={search} onChange={(e) => setSearch(e.target.value)} /></label><label className="field"><span>Status</span><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}><option>ALL</option><option>ACTIVE</option><option>RECONDITION</option><option>RETIRED</option><option>INACTIVE</option></select></label></div>
+      <button type="button" className="button secondary top-gap" onClick={newMould} disabled={!liveData}>REGISTER MOULD</button>
+      <div className="table-wrap top-gap"><table><thead><tr><th>ID</th><th>MOULD</th><th>DRAWING</th><th>CURRENT AGE (DROPS)</th><th>LIFETIME AGE (DROPS)</th><th>LIFECYCLE DATES</th><th>PIECES/DROP</th><th>WEIGHT/PIECE</th><th>PIECES/SQM</th><th>WEIGHT/SQM</th><th>PRODUCT CAPABILITIES</th><th>STATUS</th></tr></thead><tbody>
+        {visible.map((m) => { const hasApproved = m.standard_pieces_per_drop != null; const pieces = hasApproved ? m.standard_pieces_per_drop : m.latest_standard_pieces_per_drop; const weight = hasApproved ? m.weight_per_piece : m.latest_weight_per_piece; const area = hasApproved ? m.pieces_per_sqm : m.latest_pieces_per_sqm; const weightArea = hasApproved ? m.weight_per_sqm : m.latest_weight_per_sqm; return <tr key={m.id} className={selectedId === m.id ? 'is-selected' : ''}><td className="id-cell">#{m.id}</td><td><button className="button-link" type="button" onClick={() => void selectMould(m)}>{m.code}</button><small>{m.name}</small></td><td>{m.drawing_no || '—'}</td><td>{m.current_age_drops?.toLocaleString() ?? 'Unknown'}</td><td>{m.lifetime_age_drops?.toLocaleString() ?? 'Unknown'}</td><td>{m.commissioning_date || '—'} → {m.retirement_date || 'Current'}</td><td>{pieces ?? '—'}{!hasApproved && m.latest_standard_status && <small>{m.latest_standard_status}</small>}</td><td>{weight ?? '—'}{weight != null && <small>kg/piece{!hasApproved && m.latest_standard_status ? ` · ${m.latest_standard_status}` : ''}</small>}</td><td>{area ?? '—'}</td><td>{weightArea ?? '—'}{weightArea != null && <small>kg/sqm{!hasApproved && m.latest_standard_status ? ` · ${m.latest_standard_status}` : ''}</small>}</td><td>{m.capabilities.filter((c) => c.capability_active).map((c) => c.code).join(', ') || 'Not configured'}</td><td><span className={`tag ${m.is_active && m.status === 'ACTIVE' ? 'green' : 'amber'}`}>{m.status}{m.is_active ? '' : ' · INACTIVE'}</span></td></tr>; })}
+        {!visible.length && <tr><td colSpan={12}>No Moulds match this filter.</td></tr>}
+      </tbody></table></div>
+    </div><section className="card" aria-label="Mould editor"><div className="card-head"><div><span className="eyebrow">{editing ? `MOULD #${editing}` : 'NEW MASTER RECORD'}</span><h3>{editing ? 'Edit Mould' : 'Register Mould'}</h3></div></div>
+      <form onSubmit={(e) => void saveMould(e)}><label className="field"><span>Mould code</span><input required maxLength={100} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} /></label><label className="field"><span>Mould name</span><input required maxLength={200} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+        <label className="field"><span>Drawing (optional)</span><select value={form.drawing_id} onChange={(e) => setForm({ ...form, drawing_id: e.target.value })}><option value="">No Drawing selected</option>{drawings.map((d) => <option key={d.id} value={d.id}>{d.drawing_no} · {d.description || 'description pending'}{d.is_active ? '' : ' · INACTIVE'}</option>)}</select></label>
+          <div className="grid two-col"><label className="field"><span>Lifecycle status</span><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as Mould['status'] })}><option>UNCONFIRMED</option><option>ACTIVE</option><option>RECONDITION</option><option>RETIRED</option></select></label><label className="field"><span>Register active</span><select value={String(form.is_active)} onChange={(e) => setForm({ ...form, is_active: e.target.value === 'true' })}><option value="false">No</option><option value="true">Yes</option></select></label></div>
+          <div className="grid two-col"><label className="field"><span>Commissioning date</span><input type="date" value={form.commissioning_date} onChange={(e) => setForm({ ...form, commissioning_date: e.target.value })} /></label><label className="field"><span>Retirement date</span><input type="date" value={form.retirement_date} onChange={(e) => setForm({ ...form, retirement_date: e.target.value })} /></label><label className="field"><span>Current age · press drops (blank = unknown)</span><input type="number" min="0" value={form.current_age_drops} onChange={(e) => setForm({ ...form, current_age_drops: e.target.value })} /></label><label className="field"><span>Lifetime age · press drops (blank = unknown)</span><input type="number" min="0" value={form.lifetime_age_drops} onChange={(e) => setForm({ ...form, lifetime_age_drops: e.target.value })} /></label></div><button className="button primary" type="submit" disabled={!liveData || saving}>{saving ? 'SAVING…' : 'SAVE MOULD'}</button><button type="button" className="button secondary" onClick={() => { const selected = moulds.find((m) => m.id === selectedId); if (selected) void selectMould(selected); else newMould(); }}>CANCEL</button>
+      </form>
+      {editing && <div className="top-gap"><h4>Product capability · {selectedProducts.length} selected</h4><p className="field-hint">Search/filter changes preserve selection. Select filtered adds all visible Products; Save applies the selected set.</p><label className="field"><span>Search Product code / name / family</span><input value={productSearch} onChange={(e) => setProductSearch(e.target.value)} /></label>
+        <div className="capability-list"><div className="capability-actions"><button type="button" className="button secondary" onClick={() => setSelectedProducts((current) => [...new Set([...current, ...visibleProducts.filter((p) => p.active !== false).map((p) => p.id)])])}>SELECT FILTERED</button><button type="button" className="button secondary" onClick={() => setSelectedProducts([])}>CLEAR SELECTION</button></div>
+          {visibleProducts.map((p) => <label className="capability-option" key={p.id}><input type="checkbox" checked={selectedProducts.includes(p.id)} disabled={p.active === false} onChange={() => toggleProduct(p.id)} /><span><strong>{p.code}</strong> · {p.name}<small>{p.name_thai ? ` · ${p.name_thai}` : ''} · {p.family || 'Unclassified'}{p.active === false ? ' · INACTIVE Product — cannot be selected' : ''}{p.source_needs_review ? ' · SOURCE REVIEW' : ''}</small></span></label>)}
+        </div><button type="button" className="button primary top-gap" onClick={() => void saveCapabilities()} disabled={!liveData || saving}>SAVE PRODUCT CAPABILITIES</button>
+      </div>}
+      {editing && <section className="top-gap" aria-label="Mould production specifications"><h4>Mould Production Specifications</h4><p className="field-hint">Units: Weight/Piece = kg/piece; Pieces/sqm = pieces/m²; calculated Weight/sqm = kg/m²; Cycle Time = seconds. Save any verified physical fields directly; Cycle Time and Sand Formula may remain blank. Saving does not activate the Mould or make the standard production-eligible. Production selection still requires a complete approved standard with an effective start.</p>
+        <form className="grid two-col" onSubmit={async (event) => { event.preventDefault(); setSaving(true); setError(''); setMessage(''); const nullableNumber = (value: string) => value.trim() ? Number(value) : null; try { const payload = { standard_pieces_per_drop: nullableNumber(standardForm.pieces), weight_per_piece: nullableNumber(standardForm.weightPerPiece), pieces_per_sqm: nullableNumber(standardForm.piecesPerSqm), sand_formula_code: standardForm.sandFormula.trim() || null, standard_cycle_time_sec: nullableNumber(standardForm.cycle), effective_from: standardForm.effectiveFrom ? new Date(standardForm.effectiveFrom).toISOString() : null, effective_to: standardForm.effectiveTo ? new Date(standardForm.effectiveTo).toISOString() : null }; const path = `/api/settings/moulds/${editing}/standards${standardForm.revisionId ? `/${standardForm.revisionId}` : ''}`; const revision = await api<StandardRevision>(path, standardForm.revisionId ? 'PUT' : 'POST', payload); const refreshed = await api<{ standards: StandardRevision[] }>(`/api/settings/moulds/${editing}/standards`); setStandards(refreshed.standards); setMessage(`Mould specifications saved as revision ${revision.revision_no} (${revision.status}).`); } catch (e) { setError(e instanceof Error ? e.message : 'Mould specifications were not saved.'); } finally { setSaving(false); } }}>
+          <label className="field"><span>Pieces/Drop</span><input aria-label="Pieces/Drop" type="number" min="1" step="1" value={standardForm.pieces} onChange={(e) => setStandardForm({ ...standardForm, pieces: e.target.value })} /></label><label className="field"><span>Weight/Piece</span><input aria-label="Weight/Piece" type="number" min="0.000001" step="0.000001" value={standardForm.weightPerPiece} onChange={(e) => setStandardForm({ ...standardForm, weightPerPiece: e.target.value })} /></label><label className="field"><span>Pieces/sqm</span><input aria-label="Pieces/sqm" type="number" min="0.000001" step="0.000001" value={standardForm.piecesPerSqm} onChange={(e) => setStandardForm({ ...standardForm, piecesPerSqm: e.target.value })} /></label><label className="field"><span>Weight/sqm · calculated</span><input aria-label="Weight/sqm calculated" readOnly value={standardForm.weightPerPiece && standardForm.piecesPerSqm ? (Number(standardForm.weightPerPiece) * Number(standardForm.piecesPerSqm)).toFixed(6).replace(/0+$/, '').replace(/\.$/, '') : ''} /></label><label className="field"><span>Sand Formula</span><input aria-label="Sand Formula" maxLength={100} value={standardForm.sandFormula} onChange={(e) => setStandardForm({ ...standardForm, sandFormula: e.target.value })} /></label><label className="field"><span>Cycle Time (sec)</span><input aria-label="Cycle Time (sec)" type="number" min="0.0001" step="0.0001" value={standardForm.cycle} onChange={(e) => setStandardForm({ ...standardForm, cycle: e.target.value })} /></label><label className="field"><span>Effective from · optional</span><input type="datetime-local" value={standardForm.effectiveFrom} onChange={(e) => setStandardForm({ ...standardForm, effectiveFrom: e.target.value })} /></label><label className="field"><span>Effective until · optional</span><input type="datetime-local" value={standardForm.effectiveTo} onChange={(e) => setStandardForm({ ...standardForm, effectiveTo: e.target.value })} /></label><button className="button primary" type="submit" disabled={!liveData || saving}>{saving ? 'SAVING…' : 'SAVE SPECIFICATIONS'}</button>
+        </form>
+        <div className="table-wrap top-gap"><table><thead><tr><th>REVISION</th><th>Pieces/Drop</th><th>Weight/Piece</th><th>Pieces/sqm</th><th>Weight/sqm</th><th>Sand Formula</th><th>Cycle Time (sec)</th><th>Effective period / status</th></tr></thead><tbody>{standards.map((s) => <tr key={s.id}><td>#{s.revision_no} · ID {s.id}<small>{s.source_document ? `${s.source_document} · row ${s.source_row ?? '—'}` : 'Manual entry'}</small></td><td>{s.standard_pieces_per_drop ?? '—'}</td><td>{s.weight_per_piece ?? '—'}</td><td>{s.pieces_per_sqm ?? '—'}</td><td>{s.weight_per_sqm ?? '—'}</td><td>{s.sand_formula_code || '—'}</td><td>{s.standard_cycle_time_sec ?? '—'}</td><td>{s.effective_from ?? 'No effective date'} → {s.effective_to ?? 'open'}<small>{s.status}{s.approved_by ? ` · ${s.approved_by} · ${s.approved_at ?? ''}` : ''}</small><small>{s.change_reason}</small></td></tr>)}{!standards.length && <tr><td colSpan={8}>No specifications saved. Add any verified fields now; product compatibility is not required for this step.</td></tr>}</tbody></table></div>
+      </section>}
+      {editing && <div className="top-gap"><h4>History</h4>{history.length ? history.map((h) => <p className="field-hint" key={h.id}>{h.changed_at || '—'} · {h.action} · {h.changed_by}{h.reason ? ` · ${h.reason}` : ''}</p>) : <p className="field-hint">No history entries.</p>}</div>}
+    </section></div>
+    {editing && selectedId && <p className="field-hint">Source: {moulds.find((mould) => mould.id === selectedId)?.source_workbook ?? '—'}{moulds.find((mould) => mould.id === selectedId)?.source_row ? ` · row ${moulds.find((mould) => mould.id === selectedId)?.source_row}` : ''} · Commissioning evidence: {moulds.find((mould) => mould.id === selectedId)?.source_commissioning_date_raw ?? 'not recorded'} · Retirement evidence: {moulds.find((mould) => mould.id === selectedId)?.source_retirement_evidence_raw ?? 'not recorded'}</p>}
+    <p className="field-hint">Blank current/lifetime age means unknown, not zero or retired. A Drawing is optional for activation and production. Mould production specifications are stored in pending/approved Mould-owned revisions and may be saved before capability mappings exist.</p>
+  </section>;
+}
+
+function DrawingMaster({ liveData }: { liveData: boolean }) {
+  const [drawings, setDrawings] = useState<Drawing[]>([]); const [moulds, setMoulds] = useState<Mould[]>([]); const [search, setSearch] = useState(''); const [productType, setProductType] = useState('ALL'); const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [editing, setEditing] = useState<number | null>(null); const [form, setForm] = useState(emptyDrawing); const [error, setError] = useState(''); const [message, setMessage] = useState(''); const [saving, setSaving] = useState(false);
+  async function reload() { try { const [d, m] = await Promise.all([api<{ drawings: Drawing[] }>('/api/settings/drawings'), api<{ moulds: Mould[] }>('/api/settings/moulds')]); setDrawings(d.drawings); setMoulds(m.moulds); setError(''); } catch (e) { setError(e instanceof Error ? e.message : 'Drawing master could not be loaded.'); } }
+  useEffect(() => { if (liveData) void reload(); }, [liveData]);
+  const types = [...new Set(drawings.map((d) => d.product_type).filter((v): v is string => Boolean(v)))].sort();
+  const visible = drawings.filter((d) => `${d.drawing_no} ${d.description || ''} ${d.revision || ''}`.toLowerCase().includes(search.toLowerCase()) && (productType === 'ALL' || d.product_type === productType));
+  function edit(d?: Drawing) { setEditing(d?.id ?? null); setSelectedId(d?.id ?? null); setForm(d ? { drawing_no: d.drawing_no, description: d.description || '', revision: d.revision || '', drawing_date: d.drawing_date || '', product_type: d.product_type || '', is_active: d.is_active, description_needs_review: d.description_needs_review } : emptyDrawing); setError(''); setMessage(''); }
+  async function save(event: FormEvent<HTMLFormElement>) { event.preventDefault(); setSaving(true); setError(''); setMessage(''); try { const saved = await api<Drawing>(editing ? `/api/settings/drawings/${editing}` : '/api/settings/drawings', editing ? 'PUT' : 'POST', { ...form, description: form.description || null, revision: form.revision || null, drawing_date: form.drawing_date || null, product_type: form.product_type || null }); await reload(); setSelectedId(saved.id); setEditing(saved.id); setMessage('Drawing saved. Mould links are managed independently in Settings → Mould.'); } catch (e) { setError(e instanceof Error ? e.message : 'Drawing was not saved.'); } finally { setSaving(false); } }
+  return <section className="card top-gap" aria-label="Drawing master"><div className="card-head"><div><span className="eyebrow">DRAWING MASTER · INDEPENDENT REGISTER</span><h3>Drawings</h3></div><span className={`tag ${liveData ? 'blue' : 'amber'}`}>{liveData ? 'LIVE SQL' : 'LIVE DATA UNAVAILABLE'}</span></div>
+    <p className="subtle">Drawing records are maintained independently. Link an optional Drawing to a Mould in Settings → Mould. No Product/Mould relationship is inferred.</p>{!liveData && <p className="om-assignment-warning" role="alert">Live SQL unavailable; Drawing edits are disabled.</p>}{error && <p className="om-assignment-warning" role="alert">{error}</p>}{message && <p className="om-assignment-success" role="status">{message}</p>}
+    <div className="grid two-col top-gap"><div><div className="grid two-col"><label className="field"><span>Search Drawing</span><input value={search} onChange={(e) => setSearch(e.target.value)} /></label><label className="field"><span>Product Type</span><select value={productType} onChange={(e) => setProductType(e.target.value)}><option>ALL</option>{types.map((t) => <option key={t}>{t}</option>)}</select></label></div><button type="button" className="button secondary top-gap" onClick={() => edit()} disabled={!liveData}>REGISTER DRAWING</button>
+      <div className="table-wrap top-gap"><table><thead><tr><th>DRAWING NO.</th><th>DESCRIPTION</th><th>REVISION / DATE</th><th>PRODUCT TYPE</th><th>LINKED MOULDS</th><th>STATUS</th></tr></thead><tbody>{visible.map((d) => <tr key={d.id} className={selectedId === d.id ? 'is-selected' : ''}><td><button type="button" className="button-link" onClick={() => edit(d)}>{d.drawing_no}</button><small>{d.source_document ? `${d.source_document}${d.source_page ? ` · page ${d.source_page}` : ''}` : ''}</small></td><td>{d.description || 'Not transcribed'}{d.description_needs_review && <small className="tag amber">REVIEW</small>}</td><td>{d.revision || '—'}<small>{d.drawing_date || 'No drawing date'}</small></td><td>{d.product_type || '—'}</td><td>{moulds.filter((m) => m.drawing_id === d.id).map((m) => m.code).join(', ') || '—'}</td><td>{d.is_active ? 'ACTIVE' : 'INACTIVE'}</td></tr>)}{!visible.length && <tr><td colSpan={6}>No Drawing records match this filter.</td></tr>}</tbody></table></div>
+    </div><section className="card"><div className="card-head"><div><span className="eyebrow">{editing ? `DRAWING #${editing}` : 'NEW MASTER RECORD'}</span><h3>{editing ? 'Edit Drawing' : 'Register Drawing'}</h3></div></div>
+      <form onSubmit={(e) => void save(e)}><label className="field"><span>Drawing number</span><input required maxLength={50} value={form.drawing_no} onChange={(e) => setForm({ ...form, drawing_no: e.target.value })} /></label><label className="field"><span>Description</span><input maxLength={500} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+        <div className="grid two-col"><label className="field"><span>Revision</span><input maxLength={50} value={form.revision} onChange={(e) => setForm({ ...form, revision: e.target.value })} /></label><label className="field"><span>Drawing date · ISO</span><input type="date" value={form.drawing_date} onChange={(e) => setForm({ ...form, drawing_date: e.target.value })} /></label></div><label className="field"><span>Product type</span><input maxLength={50} value={form.product_type} onChange={(e) => setForm({ ...form, product_type: e.target.value })} /></label>
+        <label className="capability-option"><input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} /> Active Drawing</label><label className="capability-option"><input type="checkbox" checked={form.description_needs_review} onChange={(e) => setForm({ ...form, description_needs_review: e.target.checked })} /> Description requires review</label><button className="button primary" type="submit" disabled={!liveData || saving}>{saving ? 'SAVING…' : 'SAVE DRAWING'}</button><button type="button" className="button secondary" onClick={() => { const selected = drawings.find((drawing) => drawing.id === selectedId); edit(selected); }}>CANCEL</button>
+      </form></section></div>
   </section>;
 }

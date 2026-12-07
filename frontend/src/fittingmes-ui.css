@@ -52,6 +52,17 @@ button { cursor: pointer; }
 .setting-tab.is-active { border-color: #1765ad; background: #1765ad; color: #fff; }
 .setting-tab:hover { border-color: #1765ad; }
 .setting-page .field-hint { display: block; margin-top: 4px; color: #718096; font-size: 10px; }
+.setting-page .button-link { padding: 0; border: 0; background: transparent; color: #1765ad; font-weight: 600; text-align: left; text-decoration: underline; }
+.setting-page td small { display: block; margin-top: 2px; color: #718096; font-size: 10px; }
+.setting-page tbody tr.is-selected td { background: #eaf4ff; }
+.capability-list { max-height: 340px; overflow: auto; margin-top: 5px; border: 1px solid #dbe2ea; background: #fff; }
+.capability-actions { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px; padding: 5px; border-bottom: 1px solid #dbe2ea; background: #f7f9fb; }
+.capability-option { display: flex; align-items: flex-start; gap: 6px; padding: 5px 6px; border-bottom: 1px solid #e4e9ef; color: #34445a; font-size: 11px; }
+.capability-option:last-child { border-bottom: 0; }
+.capability-option input { margin-top: 2px; accent-color: #1765ad; }
+.capability-option span { min-width: 0; }
+.capability-option small { display: block; margin-top: 1px; color: #718096; font-size: 10px; }
+.capability-option .tag { margin-left: 4px; }
 .shift-period-editor { padding-top: 5px; border-top: 1px solid #e4e9ef; }
 .shift-period-shifts { display: grid; gap: 5px; }
 .shift-period-card { min-width: 0; padding: 6px; border: 1px solid #dbe2ea; background: #f7f9fb; }

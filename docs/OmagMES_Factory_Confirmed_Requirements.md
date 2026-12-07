@@ -1,6 +1,10 @@
 # OmagMES — Factory Requirements and Implementation Handoff
 
-**Status:** Requirements collected through 2026-11-10; updated 2026-11-17. The factory owner has explicitly directed applying Migrations 003 and 004 to the existing `OMAG` database (no separate test database), while preserving Migration 002 and all legacy objects. Execution is currently **blocked**: the verified `OMAG_MES` login lacks DDL permission and no full-backup record was found in `msdb`. No migration or database write has been executed. This instruction does not authorize master-data import, quality-policy activation, Grafana/candidate grants, official Lot saves, or changes to `dbo.PRESS`.
+> **Maintenance policy update (2026-12-07):** This document is retained as historical requirements evidence. The latest owner instruction supersedes earlier prohibitions on ordinary master edits, mandatory source reconciliation, approval/reason requirements, Product-owned standards, or one-Product-per-Mould rules. Product/Mould/Drawing CRUD, editable business codes, lifecycle/age maintenance, Mould-owned standards, and explicit M:N capabilities follow [current business rules](OmagMES_Confirmed_Business_Rules.md) and [implementation status](OmagMES_Mould_Product_Drawing_Implementation_Status.md). Factory users own master-data accuracy; source reconciliation does not block routine software maintenance.
+
+**Historical requirements cutoff:** 2026-11-24. Statements below record decisions and implementation gates at that time; they are not current deployment instructions. The current Master Data architecture and maintenance policy are summarized above and in the linked current business rules/status report. Earlier direction about applying Migrations 003/004 predates the deployed schema and must not be interpreted as authorization to rerun migrations or alter operational OMAG.
+
+> **Phase 1 boundary:** Read-only discovery/design only. Physical Moulds may be registered independently; Product compatibility is explicit many-to-many; Drawing is optional initially; blank ZCC values do not block Mould registration/import. Settings is the primary capability-management workflow. No inferred capability links may become active. See [Mould/Product/Drawing discovery](OmagMES_Mould_Product_Drawing_Discovery.md).
 
 ## 1. Mandatory implementation conventions
 
@@ -112,7 +116,7 @@ Example: `C021126201B` means factory C, production date 02 Nov 2026, shift 2, se
 - Factory reports currently record **Lot No. and Mould No. together**.
 - One Lot may have **multiple sequential Mould assignments** when a Mould is replaced, while retaining the same Lot if Product and Color are unchanged.
 - Track `ProductionLotId`, `MouldId`, assignment start/end timestamps, and Press Drops attributable to each Mould, using actual verified schema names.
-- A physical Mould belongs to exactly **one Product**; a Product may own multiple physical Moulds. Check Product compatibility when assigning.
+- **SUPERSEDED:** A physical Mould belongs to exactly one Product. The confirmed target is configurable many-to-many compatibility: one Mould may be explicitly compatible with multiple Products and one Product with multiple Moulds. Keep Product independent of physical Mould identity; establish compatibility explicitly in Settings and never infer it from names, sizes, colors, descriptions or code patterns.
 - Prevent physically impossible overlapping Mould assignments; an eligible Mould can be reused when its previous assignment has ended.
 - Use actual factory Mould numbers (e.g. `NKFL...`) as externally visible identifiers, with separate immutable internal IDs. Do not replace original numbers with arbitrary generated identifiers during import.
 
@@ -122,7 +126,7 @@ Example: `C021126201B` means factory C, production date 02 Nov 2026, shift 2, se
 
 - Existing Mould Master is supplied as an Excel workbook; create a dedicated editable **SETTING -> MOULD MASTER** page.
 - Inspect and adapt the UI and workflows from `D:\AI\FittingMES` **SETTING -> Mould** rather than inventing an unrelated interface.
-- Support registration of new physical Moulds, editing permitted master attributes, Product association, Active/Inactive or other verified lifecycle statuses, **Send to Recondition**, **Return from Recondition**, retirement/denial where appropriate, remarks, status history, repair/recondition history and production usage history.
+- Support registration of new physical Moulds independently of Product capability and Drawing, editing permitted master attributes, explicit Settings-managed Product capability, Active/Inactive or other verified lifecycle statuses, **Send to Recondition**, **Return from Recondition**, retirement/denial where appropriate, remarks, status history, repair/recondition history and production usage history. A blank ZCC Product Code or absent Drawing does not block registration/import. Drawing linkage is optional initially.
 - Each Mould's age is counted in **Press Drops only**, never Pieces.
 - `CurrentAgeDrops` accumulates since the most recently approved return from reconditioning; reset it only after that approved return event.
 - `LifetimeAgeDrops` is cumulative across the entire life of the physical Mould and never resets.
